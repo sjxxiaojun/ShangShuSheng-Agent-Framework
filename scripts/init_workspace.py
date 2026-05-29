@@ -123,7 +123,7 @@ def init_workspace():
     print("\n🎉 尚书省工作空间初始化完成！")
     print(f"   工作目录：{os.path.abspath(WORKSPACE_DIR)}/")
     print("\n使用方式：")
-    print("  尚书省，启动 — 告知您的任务，k秘将作为尚书省接令并启动六部协作")
+    print("  尚书省，启动 — 告知您的任务，Agent将作为尚书省接令并启动六部协作")
     print("  录事司，状态 — 查看当前看板进度")
     print("  尚书省，验收 — 触发最终验收流程")
 
