@@ -71,6 +71,56 @@ def inspect_all_departments() -> dict:
     return results
 
 
+SECTION_HEADING = re.compile(r"^ {0,3}(#{1,2})[ \t]+(.+?)\s*$")
+CODE_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+HUMAN_HEADINGS = {"✅ 已验收", "📝 RETROSPECTIVE（经验总结）"}
+
+
+def refresh_generated_sections(board: str, now: str, generated: dict) -> str:
+    """Refresh known generated sections; leave other text and line endings alone."""
+    lines = board.splitlines(keepends=True)
+    boundaries = []
+    fence = None
+    human_start = len(lines)
+    for index, line in enumerate(lines):
+        raw = line.rstrip("\r\n")
+        match = CODE_FENCE.match(raw)
+        if fence:
+            if match and match[1][0] == fence[0] and len(match[1]) >= len(fence) and not match[2].strip():
+                fence = None
+            continue
+        if match:
+            fence = match[1]
+            continue
+
+        match = SECTION_HEADING.match(raw)
+        if not match:
+            continue
+        title = re.sub(r"[ \t]+#+$", "", match[2])
+        if match[1] == "##" and title in HUMAN_HEADINGS:
+            # The template places human notes last; preserve everything from here.
+            human_start = index
+            break
+        boundaries.append((index, title if match[1] == "##" else None))
+
+    updates = []
+    for (start, title), (end, _) in zip(boundaries, boundaries[1:] + [(human_start, None)]):
+        if title not in generated:
+            continue
+        newline = "\r\n" if lines[start].endswith("\r\n") else "\n"
+        if not lines[start].endswith("\n"):
+            lines[start] += newline
+        updates.append((start + 1, end, generated[title].replace("\n", newline) + newline * 2))
+    if updates:
+        # Update only the generated timestamp in the standard board header.
+        if len(lines) > 1 and lines[0].rstrip("\r\n") == "# 录事司看板" and lines[1].startswith("更新时间："):
+            ending = lines[1][len(lines[1].rstrip("\r\n")):]
+            lines[1] = f"更新时间：{now}{ending}"
+        for start, end, replacement in reversed(updates):
+            lines[start:end] = [replacement]
+    return "".join(lines)
+
+
 def update_kanban(inspection: dict):
     """更新录事司看板"""
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
@@ -102,30 +152,30 @@ def update_kanban(inspection: dict):
         else "| — | — | — |"
     )
 
-    kanban_content = f"""# 录事司看板
-更新时间：{now}
+    generated = {
+        "🔴 阻塞 / 需要关注": blocked_section,
+        "🟡 执行中": "| 部门 | 任务 | 状态 | 优先级 |\n|------|------|------|--------|\n" + active_section,
+        "🟢 已完成（待验收）": "| 部门 | 任务 | 完成时间 |\n|------|------|----------|\n" + done_section,
+    }
+    try:
+        with open(kanban_path, encoding="utf-8", newline="") as f:
+            existing = f.read()
+    except FileNotFoundError:
+        existing = None
 
-## 🔴 阻塞 / 需要关注
-{blocked_section}
+    if existing is None:
+        kanban_content = f"# 录事司看板\n更新时间：{now}\n\n"
+        kanban_content += "".join(f"## {title}\n{body}\n\n" for title, body in generated.items())
+        kanban_content += (
+            "## ✅ 已验收\n（由尚书省验收后更新）\n\n"
+            "## 📝 RETROSPECTIVE（经验总结）\n（每次任务完成后由录事司/尚书省填写）\n"
+        )
+    else:
+        kanban_content = refresh_generated_sections(existing, now, generated)
+        if kanban_content == existing:
+            return
 
-## 🟡 执行中
-| 部门 | 任务 | 状态 | 优先级 |
-|------|------|------|--------|
-{active_section}
-
-## 🟢 已完成（待验收）
-| 部门 | 任务 | 完成时间 |
-|------|------|----------|
-{done_section}
-
-## ✅ 已验收
-（由尚书省验收后更新）
-
-## 📝 RETROSPECTIVE（经验总结）
-（每次任务完成后由录事司/尚书省填写）
-"""
-
-    with open(kanban_path, "w", encoding="utf-8") as f:
+    with open(kanban_path, "w", encoding="utf-8", newline="") as f:
         f.write(kanban_content)
 
 
